@@ -1,0 +1,37 @@
+services:
+  xmpp:
+    image: ejabberd/ecs
+    container_name: masapt-xmpp
+    hostname: localhost
+    ports:
+      - "5222:5222"
+      - "5280:5280"
+    volumes:
+      - ejabberd-data:/home/ejabberd/database
+    networks:
+      - masapt-network
+    healthcheck:
+      test: ["CMD", "ejabberdctl", "status"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  masapt:
+    build: .
+    container_name: masapt-agent
+    depends_on:
+      xmpp:
+        condition: service_healthy
+    networks:
+      - masapt-network
+    tty: true
+    stdin_open: true
+    command: ["tail", "-f", "/dev/null"]
+
+volumes:
+  ejabberd-data:
+
+networks:
+  masapt-network:
+    driver: bridge

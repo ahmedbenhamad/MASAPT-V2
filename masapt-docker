@@ -1,0 +1,90 @@
+#!/bin/bash
+
+# Docker-adapted MASAPT launcher
+# All agent .py files are pre-corrected — no runtime patching needed
+
+showHelp(){
+    echo ""
+    echo "Usage: $0 -t target/url"
+    echo -e "\t-t Pass URL of the target to perform the Pentest on."
+    exit 1
+}
+
+while getopts "t:" opt; do
+    case "$opt" in
+        t ) target_url="$OPTARG" ;;
+        ? ) showHelp ;;
+    esac
+done
+
+if [ -z "$target_url" ]; then
+    echo "Some or all parameters are empty."
+    showHelp
+fi
+
+control_c() {
+    for pid in $(ps -ef | grep -E 'Explorer|Coordinator|SQLinjector|Reporter' | awk '{print $2}'); do
+        kill -9 $pid 2>/dev/null
+    done
+    exit
+}
+
+trap control_c SIGINT
+
+current_dir="/opt/masapt"
+
+explorer_path="${current_dir}/Explorer/explorer.py"
+coordinator_path="${current_dir}/Coordinator/coordinator.py"
+sqlinjector_path="${current_dir}/SQLinjector/sqlinjector.py"
+reporter_path="${current_dir}/Reporter/reporter.py"
+
+# ============================================================
+# Redirect "localhost" to ejabberd container
+# aioxmpp resolves the JID domain ("localhost") via DNS.
+# In Docker, localhost = 127.0.0.1 (the container itself).
+# We override /etc/hosts so "localhost" -> ejabberd container IP.
+# ============================================================
+
+XMPP_IP=$(getent hosts masapt-xmpp | awk '{print $1}')
+
+if [ -z "$XMPP_IP" ]; then
+    echo "ERROR: Cannot resolve masapt-xmpp. Is the ejabberd container running?"
+    exit 1
+fi
+
+echo "Resolved masapt-xmpp to ${XMPP_IP}"
+
+# Docker bind-mounts /etc/hosts, so sed -i fails.
+# Filter + copy approach works.
+grep -v '127\.0\.0\.1.*localhost' /etc/hosts | grep -v '::1.*localhost' > /tmp/hosts.tmp
+echo "${XMPP_IP}    localhost" >> /tmp/hosts.tmp
+cp /tmp/hosts.tmp /etc/hosts
+rm /tmp/hosts.tmp
+
+echo "XMPP: localhost now resolves to ${XMPP_IP} (ejabberd container)"
+
+# Ensure reports directory exists
+mkdir -p "${current_dir}/Reporter/reports"
+
+printf "\nStarting MASAPT (Docker)...\n\n"
+printf "You can exit the program by hitting Ctrl + C\n\n\n"
+printf "Welcome to...\n\n"
+printf "+---------------------------------+\n"
+printf "|       Multi-Agent System        |\n"
+printf "|              for                |\n"
+printf "|  Automated Penetration Testing  |\n"
+printf "+---------------------------------+\n"
+printf "\n\n"
+
+python $explorer_path -t "$target_url" -jid "explorer@localhost" -pwd "explorerSecret" &
+sleep 3
+
+python $coordinator_path -jid "coordinator@localhost" -pwd "coordinatorSecret" &
+sleep 3
+
+python $sqlinjector_path -jid "sqlinjector@localhost" -pwd "injectorSecret" &
+sleep 3
+
+python $reporter_path -jid "reporter@localhost" -pwd "reporterSecret" &
+
+wait
